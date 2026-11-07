@@ -164,7 +164,38 @@ class TTSWorker:
                     first_sound_since_hook_ms=first_sound_since_hook_ms,
                 )
                 t_play = time.perf_counter()
-                play_audio_blocking(audio, self.sample_rate, self.backend)
+                from contextlib import nullcontext
+
+                from tts_io import (
+                    make_pre_speech_chime,
+                    pre_speech_chime_enabled,
+                    pre_speech_chime_gain,
+                )
+
+                hook_cfg: dict = {}
+                duck_cm = nullcontext()
+                try:
+                    from media_duck import load_hook_cfg, media_duck_context
+
+                    hook_cfg = load_hook_cfg(self.repo_root)
+                    duck_cm = media_duck_context(hook_cfg)
+                except Exception as duck_err:
+                    print(f"[tts_daemon] media_duck skip: {duck_err}", flush=True)
+                with duck_cm:
+                    if pre_speech_chime_enabled(hook_cfg):
+                        try:
+                            chime = make_pre_speech_chime(
+                                self.sample_rate,
+                                gain=pre_speech_chime_gain(hook_cfg),
+                            )
+                            play_audio_blocking(chime, self.sample_rate, self.backend)
+                            time.sleep(0.06)
+                        except Exception as chime_err:
+                            print(
+                                f"[tts_daemon] pre_speech_chime skip: {chime_err}",
+                                flush=True,
+                            )
+                    play_audio_blocking(audio, self.sample_rate, self.backend)
                 play_ms = int((time.perf_counter() - t_play) * 1000)
             except Exception as e:
                 print(f"[tts_daemon] synth/play error: {e}", flush=True)

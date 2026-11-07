@@ -8,6 +8,8 @@
 #   spoken_summary_max_chars, heuristic_max_chars, plain_excerpt_max_chars, heuristic_*,
 #   only_speak_spoken_summary, speed, lang, total_step, mode —
 #   speak_summary_prepare.py reads this file each time and sends speed/lang/totalStep on POST /say.
+# • Each TTS play (no daemon restart): media_duck, media_duck_percent — tts_daemon lowers
+#   other apps while speaking (Linux wpctl/pactl; pause needs playerctl).
 #   After changing `lang`, from repo root run: uv run --directory py python sync_spoken_rule_lang.py
 #   (updates the auto-generated blurb in .cursor/rules/spoken-summary.mdc).
 # • Only after daemon restart: port, onnx_dir, voice_style / voice_type, use_gpu — the
@@ -25,6 +27,19 @@ onnx_dir = "../assets/onnx"
 use_gpu = false
 # interrupt = start new speech immediately (lower latency after each reply); queue = wait for prior line to finish
 mode = "interrupt"
+
+# While TTS plays: lower other apps (Spotify, browser, …) then restore.
+# off | duck (recommended) | pause (MPRIS via playerctl when installed).
+# Linux: uses wpctl (PipeWire) or pactl. No daemon restart — read each play.
+media_duck = "duck"
+# Target volume for other streams while speaking (percent of their prior level).
+media_duck_percent = 25
+# Fade in/out duration in milliseconds (0 = instant jump). Default ~280 feels smooth.
+media_duck_fade_ms = 320
+# Soft two-tone chime before TTS (after duck) so you can prepare to listen.
+pre_speech_chime = true
+# Chime loudness 0.05–0.8 (default ~0.28). No daemon restart.
+pre_speech_chime_gain = 0.28
 
 # --- Voice & speech ---
 # Voice preset id (M1, F2, … — whatever JSON files you have under assets/voice_styles/).

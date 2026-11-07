@@ -81,6 +81,7 @@ uv run python tts_daemon_ctl.py restart --repo-root ..
 |------|------------------|-----------------|
 | **`enabled`**, **`quiet_hours`**, **`min_chars`**, **`max_chars`**, **`spoken_summary_max_chars`**, **`heuristic_max_chars`**, **`plain_excerpt_max_chars`**, **`heuristic_max_sentences`**, **`heuristic_code_fence_fraction`**, **`heuristic_max_sentences_code_heavy`**, **`only_speak_spoken_summary`** | Read **every** hook run by `speak_summary_prepare.py` — they control **whether** to speak and **which text** is chosen (not sent as separate fields on `/say`). | **No** |
 | **`speed`**, **`lang`**, **`total_step`**, **`mode`**, **`expression_mode`** | Read every hook run; included in the **`POST /say`** JSON body (expression applied in prepare). | **No** |
+| **`media_duck`**, **`media_duck_percent`**, **`media_duck_fade_ms`**, **`pre_speech_chime`**, **`pre_speech_chime_gain`** | Read by **`tts_daemon`** on **each** playback (duck other apps; optional chime before TTS). Linux duck: `wpctl` / `pactl`; `pause` needs `playerctl`. | **No** |
 | **`port`**, **`onnx_dir`**, **`voice_style`**, **`voice_type`**, **`use_gpu`** | Read only when **`tts_daemon`** **starts** (`tts_daemon_ctl.py start`). Models and voice JSON load once. | **Yes** — `restart` (or `stop` then `start`). |
 
 **Port file caveat:** While the daemon is running, `speak_summary.sh` prefers **`state/tts-daemon.port`** over re-parsing TOML for the **HTTP port**. If you change `port` in TOML but do not restart, the hook still posts to the **old** port until `restart` updates the file. A **`port_mismatch`** line is written to `state/speak_summary-hook.log` when TOML `port` ≠ port file.
@@ -122,6 +123,37 @@ Paths like `../assets/...` are **relative to `py/`** (because the daemon is star
 - **Type:** String, case-insensitive.
 - **Allowed values:** **`queue`** (default) — wait for previous playback; **`interrupt`** — stop current playback, drain queue, speak the new line immediately.
 - **Restart?** No (read each hook).
+
+### `media_duck`
+
+- **Meaning:** While TTS plays, make other media quieter (or pause it) so you can hear the spoken summary over Spotify/browser audio.
+- **Type:** String. **`off`** — do nothing; **`duck`** — lower other playback streams then restore (Linux **`wpctl`** / PipeWire, or **`pactl`**); **`pause`** — pause MPRIS players via **`playerctl`**, then resume.
+- **Restart?** No — read by **`tts_daemon`** on **each** play.
+- **Note:** Best-effort; missing tools → silent no-op. Does not duck the whole system sink (so Aftertone stays loud).
+
+### `media_duck_percent`
+
+- **Meaning:** When **`media_duck = "duck"`**, target volume for other streams as a **percent of their prior level** (e.g. `25` → about one quarter as loud).
+- **Type:** Integer 0–100. Default **`25`**.
+- **Restart?** No.
+
+### `media_duck_fade_ms`
+
+- **Meaning:** Milliseconds for a smooth ramp **down** before TTS and **up** after (ease-in-out). **`0`** = instant jump.
+- **Type:** Integer 0–1500. Default around **`280`–`320`**.
+- **Restart?** No.
+
+### `pre_speech_chime`
+
+- **Meaning:** Play a short soft two-tone attention sound **after** media duck and **before** the spoken summary, so you can prepare to listen.
+- **Type:** Boolean. Default **`false`** in older installs; repo default **`true`**.
+- **Restart?** No.
+
+### `pre_speech_chime_gain`
+
+- **Meaning:** Chime loudness (linear gain).
+- **Type:** Float about **`0.05`–`0.8`**. Default **`0.28`**.
+- **Restart?** No.
 
 ### `voice_type`
 
