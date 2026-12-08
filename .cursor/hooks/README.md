@@ -133,8 +133,8 @@ Paths like `../assets/...` are **relative to `py/`** (because the daemon is star
 
 ### `media_duck_percent`
 
-- **Meaning:** When **`media_duck = "duck"`**, target volume for other streams as a **percent of their prior level** (e.g. `25` → about one quarter as loud).
-- **Type:** Integer 0–100. Default **`25`**.
+- **Meaning:** When **`media_duck = "duck"`**, the volume of other streams is set to this percentage of their previous level.
+- **Type:** Integer 0–100. Default **`10`**.
 - **Restart?** No.
 
 ### `media_duck_fade_ms`

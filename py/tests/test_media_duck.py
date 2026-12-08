@@ -54,7 +54,7 @@ def test_windows_duck_restores_on_playback_error(monkeypatch):
 
     with pytest.raises(RuntimeError, match="playback interrupted"):
         with media_duck_context({"media_duck": "duck", "media_duck_fade_ms": 0}):
-            assert music.level == user_adjusted.level == 0.2
+            assert music.level == user_adjusted.level == pytest.approx(0.08)
             assert speech.level == 0.8
             user_adjusted.level = 0.5
             raise RuntimeError("playback interrupted")
@@ -97,7 +97,7 @@ def test_media_duck_percent_clamped():
     assert media_duck_percent(25) == 25
     assert media_duck_percent(-5) == 0
     assert media_duck_percent(200) == 100
-    assert media_duck_percent("nope") == 25
+    assert media_duck_percent("nope") == 10
 
 
 def test_duck_plan_from_cfg():

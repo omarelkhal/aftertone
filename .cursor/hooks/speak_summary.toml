@@ -33,7 +33,7 @@ mode = "interrupt"
 # Linux: uses wpctl (PipeWire) or pactl. No daemon restart — read each play.
 media_duck = "duck"
 # Target volume for other streams while speaking (percent of their prior level).
-media_duck_percent = 25
+media_duck_percent = 10
 # Fade in/out duration in milliseconds (0 = instant jump). Default ~280 feels smooth.
 media_duck_fade_ms = 320
 # Soft two-tone chime before TTS (after duck) so you can prepare to listen.

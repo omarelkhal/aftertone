@@ -34,13 +34,14 @@ _SKIP_NAME_SUBSTR = (
 )
 
 _DEFAULT_FADE_MS = 280
+_DEFAULT_DUCK_PERCENT = 10
 _FADE_STEPS = 8
 
 
 @dataclass
 class DuckPlan:
     mode: str = "off"  # off | duck | pause
-    percent: int = 25  # target level for other streams while speaking (0–100)
+    percent: int = _DEFAULT_DUCK_PERCENT  # target level while speaking (0–100)
     fade_ms: int = _DEFAULT_FADE_MS  # smooth ramp in/out
     backend: str = ""  # wpctl | pactl | playerctl | ""
     restored: list[tuple[int, float]] = field(default_factory=list)
@@ -56,7 +57,7 @@ def normalize_media_duck(raw: object) -> str:
     return "off"
 
 
-def media_duck_percent(raw: object, default: int = 25) -> int:
+def media_duck_percent(raw: object, default: int = _DEFAULT_DUCK_PERCENT) -> int:
     try:
         n = int(raw)  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -77,7 +78,7 @@ def duck_plan_from_cfg(cfg: dict | None) -> DuckPlan:
     cfg = cfg or {}
     return DuckPlan(
         mode=normalize_media_duck(cfg.get("media_duck", "off")),
-        percent=media_duck_percent(cfg.get("media_duck_percent", 25)),
+        percent=media_duck_percent(cfg.get("media_duck_percent")),
         fade_ms=media_duck_fade_ms(cfg.get("media_duck_fade_ms", _DEFAULT_FADE_MS)),
     )
 
