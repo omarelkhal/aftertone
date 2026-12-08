@@ -38,7 +38,8 @@ def session_mode(cfg: dict) -> SessionMode:
 
 
 def _looks_like_codex_hook(hook: dict) -> bool:
-    if any(k in hook for k in ("turn_id", "permission_mode", "model")):
+    # Claude and Codex both send permission_mode and stop_hook_active.
+    if any(k in hook for k in ("turn_id", "model")):
         return True
     cwd = hook.get("cwd")
     if isinstance(cwd, str) and "/.codex/" in cwd:
