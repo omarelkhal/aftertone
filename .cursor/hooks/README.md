@@ -127,14 +127,14 @@ Paths like `../assets/...` are **relative to `py/`** (because the daemon is star
 ### `media_duck`
 
 - **Meaning:** While TTS plays, make other media quieter (or pause it) so you can hear the spoken summary over Spotify/browser audio.
-- **Type:** String. **`off`** — do nothing; **`duck`** — lower other playback streams then restore (Linux **`wpctl`** / PipeWire, or **`pactl`**); **`pause`** — pause MPRIS players via **`playerctl`**, then resume.
+- **Type:** String. **`off`** leaves audio unchanged. **`duck`** lowers and restores other playback streams on Linux via **`wpctl`** or **`pactl`**, and on Windows via Core Audio sessions on the default output device. **`pause`** pauses and resumes Linux MPRIS players via **`playerctl`**.
 - **Restart?** No — read by **`tts_daemon`** on **each** play.
 - **Note:** Best-effort; missing tools → silent no-op. Does not duck the whole system sink (so Aftertone stays loud).
 
 ### `media_duck_percent`
 
-- **Meaning:** When **`media_duck = "duck"`**, target volume for other streams as a **percent of their prior level** (e.g. `25` → about one quarter as loud).
-- **Type:** Integer 0–100. Default **`25`**.
+- **Meaning:** When **`media_duck = "duck"`**, the volume of other streams is set to this percentage of their previous level.
+- **Type:** Integer 0–100. Default **`10`**.
 - **Restart?** No.
 
 ### `media_duck_fade_ms`

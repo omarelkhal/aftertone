@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -16,10 +19,49 @@ from media_duck import (
     begin_media_duck,
     duck_plan_from_cfg,
     end_media_duck,
+    media_duck_context,
     media_duck_fade_ms,
     media_duck_percent,
     normalize_media_duck,
 )
+
+
+def test_windows_duck_restores_on_playback_error(monkeypatch):
+    class Volume:
+        level = 0.8
+
+        def GetMasterVolume(self):
+            return self.level
+
+        def GetMute(self):
+            return False
+
+        def SetMasterVolume(self, level, _event_context):
+            self.level = level
+
+    music, speech, user_adjusted = Volume(), Volume(), Volume()
+    sessions = [
+        SimpleNamespace(ProcessId=pid, State=1, SimpleAudioVolume=volume)
+        for pid, volume in [(12, music), (34, speech), (56, user_adjusted)]
+    ]
+    monkeypatch.setattr("media_duck.os", SimpleNamespace(name="nt", getpid=lambda: 34))
+    monkeypatch.setitem(sys.modules, "comtypes", SimpleNamespace(
+        COMError=OSError, CoInitialize=lambda: None, CoUninitialize=lambda: None,
+    ))
+    monkeypatch.setitem(sys.modules, "pycaw.pycaw", SimpleNamespace(
+        AudioUtilities=SimpleNamespace(GetAllSessions=lambda: sessions),
+    ))
+
+    with pytest.raises(RuntimeError, match="playback interrupted"):
+        with media_duck_context({"media_duck": "duck", "media_duck_fade_ms": 0}):
+            assert music.level == user_adjusted.level == pytest.approx(0.08)
+            assert speech.level == 0.8
+            user_adjusted.level = 0.5
+            raise RuntimeError("playback interrupted")
+
+    assert music.level == 0.8
+    assert speech.level == 0.8
+    assert user_adjusted.level == 0.5
 
 
 _FAKE_STATUS = """\
@@ -55,7 +97,7 @@ def test_media_duck_percent_clamped():
     assert media_duck_percent(25) == 25
     assert media_duck_percent(-5) == 0
     assert media_duck_percent(200) == 100
-    assert media_duck_percent("nope") == 25
+    assert media_duck_percent("nope") == 10
 
 
 def test_duck_plan_from_cfg():
@@ -138,6 +180,7 @@ def test_off_mode_is_noop(monkeypatch):
 
 
 def test_duck_wpctl_apply_and_restore(monkeypatch):
+    monkeypatch.setattr("media_duck.os", SimpleNamespace(name="posix"))
     applied: list[tuple[int, float]] = []
     restored: list[tuple[int, float]] = []
 
