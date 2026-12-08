@@ -1,12 +1,12 @@
 """
-Lower or pause other media while Aftertone TTS plays (Linux).
+Lower or pause other media while Aftertone TTS plays.
 
 Modes (speak_summary.toml ``media_duck``):
   off   — no-op
-  duck  — lower other playback streams, restore after (wpctl or pactl)
+  duck  — lower other playback streams, restore after (Linux or Windows)
   pause — pause MPRIS players via playerctl, resume after
 
-Best-effort: missing tools or non-Linux → silent no-op.
+Best-effort: unavailable audio controls leave playback running.
 """
 
 from __future__ import annotations
@@ -392,8 +392,80 @@ def end_media_duck(plan: DuckPlan) -> None:
 
 
 @contextmanager
+def _windows_duck(plan: DuckPlan) -> Iterator[None]:
+    try:
+        from comtypes import COMError, CoInitialize, CoUninitialize
+        from pycaw.pycaw import AudioUtilities
+    except (ImportError, OSError):
+        yield
+        return
+
+    try:
+        CoInitialize()
+    except (COMError, OSError):
+        yield
+        return
+
+    try:
+        try:
+            sessions = AudioUtilities.GetAllSessions()
+        except (COMError, OSError):
+            sessions = []
+
+        volumes = {}
+        pairs = []
+        for index, session in enumerate(sessions):
+            try:
+                # PID zero is the system sounds session. State 1 means active.
+                if session.ProcessId in (0, os.getpid()) or session.State != 1:
+                    continue
+                volume = session.SimpleAudioVolume
+                original = volume.GetMasterVolume()
+                target = original * plan.percent / 100
+                if volume.GetMute() or target == original:
+                    continue
+                volumes[index] = volume
+                pairs.append((index, original, target))
+            except (COMError, OSError):
+                # An app can close its session while it is being enumerated.
+                continue
+
+        applied = {}
+
+        def set_volume(index: int, level: float) -> None:
+            try:
+                volumes[index].SetMasterVolume(level, None)
+                applied[index] = level
+            except (COMError, OSError):
+                pass
+
+        try:
+            _ramp_volumes(pairs, fade_ms=plan.fade_ms, set_volume=set_volume)
+            yield
+        finally:
+            restore = []
+            for index, original, _target in pairs:
+                if index not in applied:
+                    continue
+                try:
+                    current = volumes[index].GetMasterVolume()
+                    # Preserve a volume change made while speech was playing.
+                    if abs(current - applied[index]) < 0.0001:
+                        restore.append((index, current, original))
+                except (COMError, OSError):
+                    continue
+            _ramp_volumes(restore, fade_ms=plan.fade_ms, set_volume=set_volume)
+    finally:
+        CoUninitialize()
+
+
+@contextmanager
 def media_duck_context(cfg: dict | None = None) -> Iterator[DuckPlan]:
     plan = duck_plan_from_cfg(cfg)
+    if os.name == "nt" and plan.mode == "duck":
+        with _windows_duck(plan):
+            yield plan
+        return
     begin_media_duck(plan)
     try:
         yield plan
