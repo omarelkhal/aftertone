@@ -137,6 +137,22 @@ Expected output:
 
 ## Troubleshooting
 
+### Windows launcher fails before Aftertone starts
+
+If Codex reports `CreateProcessSecurityEnvironment failed (HRESULT = 0x8007000F)`, try a simple command such as `Get-Location` in Codex. If it fails with the same error, the Windows launcher is blocking commands before the Aftertone skill can run. See [Codex issue #59941](https://github.com/openai/codex/issues/59941).
+
+Check Aftertone from a standalone Windows PowerShell window:
+
+```powershell
+$aftertoneRoot = Get-Content -LiteralPath (Join-Path $env:USERPROFILE '.cursor/hooks/aftertone-install-dir') -TotalCount 1 -ErrorAction SilentlyContinue
+if (-not $aftertoneRoot) { $aftertoneRoot = Join-Path $env:USERPROFILE 'aftertone' }
+uv run --directory (Join-Path $aftertoneRoot 'py') python -m aftertone doctor
+```
+
+This checks the local Aftertone installation. Once Codex can launch commands again, retry `$aftertone-on` in the chat you want to enable.
+
+### Speech and hook checks
+
 - Nothing speaks: run `uv run --directory ~/aftertone/py python -m aftertone doctor`, then inspect `.cursor/hooks/state/speak_summary-hook.log`.
 - Hook not running: review or trust the `~/.codex/hooks.json` entry. Codex project hooks may require trust per the Codex hooks docs.
 - No tag, no speech: default mode is tag-only.
