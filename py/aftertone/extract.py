@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+from aftertone.sessions import hook_adapter
 from aftertone.spoken_tag import parse_spoken_summary
 
 
@@ -38,29 +39,40 @@ def assistant_text_blocks(lines: list[str]) -> str:
         except json.JSONDecodeError:
             continue
 
-        text = ""
-        if obj.get("role") == "assistant":
-            text = _content_text(obj.get("content"))
-            if not text:
-                msg = obj.get("message")
-                if isinstance(msg, str):
-                    text = msg.strip()
-                elif isinstance(msg, dict):
-                    text = _content_text(msg.get("content"))
+        if not isinstance(obj, dict):
+            continue
+
+        msg = obj.get("message")
+        record = msg if obj.get("type") in ("assistant", "user") and isinstance(msg, dict) else obj
         payload = obj.get("payload")
-        if not text and isinstance(payload, dict):
-            if payload.get("type") == "agent_message":
-                msg = payload.get("message")
-                if isinstance(msg, str):
-                    text = msg.strip()
-            elif payload.get("type") == "message" and payload.get("role") == "assistant":
-                text = _content_text(payload.get("content"))
+        if isinstance(payload, dict) and payload.get("type") == "message":
+            record = payload
+
+        role = record.get("role")
+        if role == "user":
+            # Claude records tool results under the user role as well.
+            if _content_text(record.get("content")) or isinstance(record.get("message"), str):
+                last_text = last_spoken_text = ""
+            continue
+        if isinstance(payload, dict) and payload.get("type") in ("user_message", "task_started"):
+            last_text = last_spoken_text = ""
+            continue
+
+        text = ""
+        if role == "assistant":
+            text = _content_text(record.get("content"))
+            if not text and isinstance(msg, (dict, str)):
+                text = _content_text(msg.get("content") if isinstance(msg, dict) else msg)
+        elif isinstance(payload, dict) and payload.get("type") == "agent_message":
+            text = _content_text(payload.get("message"))
 
         if not text:
             continue
         last_text = text
         if parse_spoken_summary(text)[0]:
             last_spoken_text = text
+        elif role == "assistant":
+            last_spoken_text = ""
 
     return last_spoken_text or last_text
 
@@ -78,7 +90,10 @@ def hook_inline_text(hook: dict) -> str:
 
 
 def transcript_assistant_text(hook: dict) -> str:
-    transcript = hook.get("transcript_path") or os.environ.get("CURSOR_TRANSCRIPT_PATH")
+    if hook_event_name(hook) == "SubagentStop":
+        transcript = hook.get("agent_transcript_path")
+    else:
+        transcript = hook.get("transcript_path") or os.environ.get("CURSOR_TRANSCRIPT_PATH")
     if not transcript or not os.path.isfile(transcript):
         return ""
     with open(transcript, encoding="utf-8", errors="replace") as f:
@@ -89,13 +104,14 @@ def resolve_raw_text(hook: dict, event: str) -> str:
     if event in ("afterAgentResponse", "Stop", "SubagentStop"):
         inline = hook_inline_text(hook)
         if inline:
-            if parse_spoken_summary(inline)[0]:
+            if parse_spoken_summary(inline)[0] or (
+                event in ("Stop", "SubagentStop") and hook_adapter(hook) == "claude"
+            ):
                 return inline
             from_transcript = transcript_assistant_text(hook)
             if from_transcript and parse_spoken_summary(from_transcript)[0]:
                 return from_transcript
-            if event == "afterAgentResponse":
-                return inline
+            return inline
         return transcript_assistant_text(hook)
     return transcript_assistant_text(hook)
 

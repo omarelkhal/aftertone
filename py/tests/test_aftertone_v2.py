@@ -195,6 +195,35 @@ def test_resolve_raw_text_reads_codex_transcript_message_shape(tmp_path: Path):
     assert "Later commentary" not in raw
 
 
+def test_claude_transcript_uses_current_turn_only(tmp_path):
+    from aftertone.extract import resolve_raw_text
+
+    transcript = tmp_path / "claude.jsonl"
+    hook = {"hook_event_name": "Stop", "stop_hook_active": False, "transcript_path": str(transcript)}
+
+    def assistant(text):
+        return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+
+    def write(*records):
+        transcript.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+
+    old = assistant("<spoken_summary>Earlier turn!!</spoken_summary>")
+    user = {"type": "user", "message": {"role": "user", "content": "Next question"}}
+    current = assistant("<spoken_summary>Current turn!!</spoken_summary>")
+
+    write(old)
+    assert resolve_raw_text({**hook, "last_assistant_message": "Current reply without a tag"}, "Stop") == "Current reply without a tag"
+    write(old, user)
+    assert resolve_raw_text(hook, "Stop") == ""
+    write(old, user, current)
+    assert "Current turn!!" in resolve_raw_text(hook, "Stop")
+    subagent_hook = {**hook, "hook_event_name": "SubagentStop"}
+    assert resolve_raw_text(subagent_hook, "SubagentStop") == ""
+    assert "Current turn!!" in resolve_raw_text(
+        {**subagent_hook, "agent_transcript_path": str(transcript)}, "SubagentStop"
+    )
+
+
 def test_session_allowlist_blocks_unlisted(tmp_path):
     from aftertone.sessions import save_sessions
 
@@ -461,6 +490,7 @@ def test_hook_adapter_distinguishes_codex_stop_from_claude_stop():
     codex_hook = {
         "hook_event_name": "Stop",
         "session_id": "codex-session",
+        "stop_hook_active": False,
         "turn_id": "turn-1",
         "model": "gpt-5.1-codex",
         "permission_mode": "default",
@@ -470,6 +500,8 @@ def test_hook_adapter_distinguishes_codex_stop_from_claude_stop():
         "hook_event_name": "Stop",
         "session_id": "claude-session",
         "transcript_path": "/tmp/.claude/projects/demo/transcript.jsonl",
+        "permission_mode": "default",
+        "stop_hook_active": False,
         "last_assistant_message": "<spoken_summary>Claude spoke!!</spoken_summary>",
     }
 
