@@ -265,6 +265,33 @@ Paths like `../assets/...` are **relative to `py/`** (because the daemon is star
 - **Type:** Boolean. Default in this repo: **`true`** (tag-only; clearer for listening). Set **`false`** to allow heuristic fallbacks when there is no tag.
 - **Restart?** No.
 
+### `ssh_forward_port`, `ssh_allow_local_fallback`, `remote_use_local_playback`
+
+- **`ssh_forward_port`** (default `18765`, `0` disables; env override `AFTERTONE_REMOTE_PORT`): localhost port on a remote SSH host forwarded back to your local machine's `tts_daemon` via SSH `RemoteForward 18765 127.0.0.1:8765`. When `/healthz` responds on that port, the hook prepares text **on the remote host** (so remote `transcript_path` and per-session allowlist work) and sends `POST /say` with `X-Aftertone-Remote: 1` through the tunnel without starting a daemon on the remote host. Also works after `tmux` reattach from a different client.
+- **`ssh_allow_local_fallback`** (default `false`): when an SSH session (`SSH_CONNECTION` / `SSH_CLIENT` / `SSH_TTY`) has no reachable tunnel, fail open silently instead of attempting to bootstrap `tts_daemon` on a headless host. Set `true` only if you want SSH sessions without a tunnel to play audio on the remote machine.
+- **`remote_use_local_playback`** (default `true`): read on the **source machine** (`tts_daemon.py`). When `POST /say` carries `X-Aftertone-Remote: 1`, `tts_daemon` enforces local `enabled` + `quiet_hours` and applies local `speed`, `total_step`, and `mode` while preserving the remote payload's `lang`.
+- **Env override (`AFTERTONE_REMOTE_URL`):** optional explicit base URL (e.g. `http://127.0.0.1:18765`) for custom forwarding setups.
+- **Restart?** No.
+
+---
+
+## Agent sessions over SSH
+
+To hear spoken summaries on your **local machine** while running Claude Code, Codex, or another CLI agent on a **remote SSH host**:
+
+1. Keep `tts_daemon` running on your local machine (`127.0.0.1:8765`).
+2. Add a reverse tunnel in your local **`~/.ssh/config`**:
+   ```sshconfig
+   Host my-remote-box
+       RemoteForward 18765 127.0.0.1:8765
+   ```
+3. Install Aftertone's hooks on the remote host (no ONNX model weights or audio packages needed there).
+4. Verify from the remote shell:
+   ```bash
+   uv run --directory ~/aftertone/py python -m aftertone doctor
+   uv run --directory ~/aftertone/py python -m aftertone speak "SSH audio tunnel is live!!"
+   ```
+
 ---
 
 ## Hook files (quick map)

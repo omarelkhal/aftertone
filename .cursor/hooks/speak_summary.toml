@@ -90,3 +90,17 @@ only_speak_spoken_summary = true
 # Supertonic 3 inline expression tags (state= on spoken_summary): off | subtle | expressive | passthrough
 # Repo default off — agents use per-sentence !! ?? ?! !? in the tag (see spoken-summary rule). No daemon restart.
 expression_mode = "off"
+
+# --- SSH / remote sessions ---
+# Reverse-forwarded port from your local machine's tts_daemon (e.g. ~/.ssh/config:
+#   RemoteForward 18765 127.0.0.1:8765).
+# When reachable (or when AFTERTONE_REMOTE_URL is set), the hook prepares text on the
+# remote host (using remote transcripts + session allowlist) and POSTs /say through the
+# tunnel without bootstrapping a local daemon. Set to 0 to disable tunnel probing.
+ssh_forward_port = 18765
+# Over SSH with no reachable tunnel: false (default) fails open silently instead of trying
+# to start a headless daemon on the remote host. Set true only if the remote host has audio.
+ssh_allow_local_fallback = false
+# On the source machine (where tts_daemon runs): when a remote SSH hook POSTs /say with
+# X-Aftertone-Remote: 1, apply this machine's speed, total_step, and mode (remote lang is kept).
+remote_use_local_playback = true

@@ -154,14 +154,28 @@ def _daemon_port(repo) -> int:
     return port
 
 
-def post_say_payload(repo, payload: dict) -> tuple[int, int]:
+def post_say_payload(
+    repo,
+    payload: dict,
+    *,
+    base_url: str | None = None,
+    port: int | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, int]:
     """POST /say; returns (http_status, post_ms)."""
-    port = _daemon_port(repo)
+    if base_url:
+        url = f"{base_url.rstrip('/')}/say"
+    else:
+        target_port = port if port is not None else _daemon_port(repo)
+        url = f"http://127.0.0.1:{target_port}/say"
+    req_headers = {"Content-Type": "application/json"}
+    if headers:
+        req_headers.update(headers)
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/say",
+        url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=req_headers,
         method="POST",
     )
     t0 = time.perf_counter()
@@ -210,10 +224,29 @@ def main() -> None:
     if not args.post:
         return
 
+    from aftertone.remote import REMOTE_HEADER, resolve_remote_endpoint
+
+    remote = resolve_remote_endpoint(cfg, local_port=_daemon_port(root))
+    if remote.mode == "ssh_no_tunnel":
+        print(
+            f"hook_metrics prepare_ms={prepare_ms} post_ms=0 http=0 "
+            f"ssh_skip={remote.reason}",
+            file=sys.stderr,
+        )
+        return
+
     post_ms = 0
     http_status = 0
     try:
-        http_status, post_ms = post_say_payload(root, out)
+        if remote.mode == "remote" and remote.base_url:
+            http_status, post_ms = post_say_payload(
+                root,
+                out,
+                base_url=remote.base_url,
+                headers={REMOTE_HEADER: "1"},
+            )
+        else:
+            http_status, post_ms = post_say_payload(root, out)
     except urllib.error.URLError as exc:
         print(
             f"hook_metrics prepare_ms={prepare_ms} post_ms=0 http=0 post_error={exc}",

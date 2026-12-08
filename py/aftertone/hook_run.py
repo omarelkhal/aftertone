@@ -15,6 +15,7 @@ _PY_ROOT = Path(__file__).resolve().parent.parent
 if str(_PY_ROOT) not in sys.path:
     sys.path.insert(0, str(_PY_ROOT))
 
+from aftertone.config import load_config
 from aftertone.hook_json import decode_hook_bytes, loads_hook_json
 from aftertone.paths import install_root, state_dir
 from aftertone.pipeline_trace import (
@@ -23,6 +24,7 @@ from aftertone.pipeline_trace import (
     probe_transcript,
     scan_cursor_envelope,
 )
+from aftertone.remote import REMOTE_HEADER, resolve_remote_endpoint
 
 
 def _hook_log(repo: Path, msg: str) -> None:
@@ -138,6 +140,59 @@ def _post_hook(
     raise last_exc or OSError("post /hook failed")
 
 
+def _remote_prepare_post(
+    repo: Path,
+    hook: dict,
+    cfg: dict,
+    base_url: str,
+    tr: PipelineTracer,
+) -> tuple[int, int, str | None]:
+    """Prepare locally on the SSH host and POST /say through the reverse tunnel."""
+    from aftertone.prepare import prepare_payload
+
+    tr.step("remote_prepare_start", target=base_url)
+    out = prepare_payload(hook, cfg, repo)
+    if out is None:
+        reason = str(hook.get("_aftertone_skip_reason") or "unknown")
+        tr.step("remote_prepare_skip", reason=reason)
+        _hook_log(repo, f"prepare_skip reason={reason} via=remote_ssh")
+        return 0, 0, None
+    payload_chars = len(out.get("text", "") or "")
+    tr.step("remote_prepare_ok", payload_chars=payload_chars)
+    data = json.dumps(out).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/say",
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            REMOTE_HEADER: "1",
+            "X-Aftertone-Trace": tr.trace_id,
+            "X-Aftertone-Hook-T0-Ms": str(tr.hook_t0_ms),
+        },
+        method="POST",
+    )
+    tr.step("remote_post_say_start", target=base_url, body_bytes=len(data))
+    t0 = time.perf_counter()
+    job_id: str | None = None
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        post_ms = int((time.perf_counter() - t0) * 1000)
+        try:
+            raw = resp.read()
+            if raw:
+                parsed = json.loads(raw.decode("utf-8"))
+                job_id = parsed.get("id")
+        except Exception:
+            pass
+        tr.set_job_id(job_id)
+        tr.step(
+            "remote_post_say_done",
+            target=base_url,
+            post_ms=post_ms,
+            http=resp.status,
+        )
+        return resp.status, post_ms, job_id
+
+
 def _fallback_prepare_post(repo: Path, text: str, tr: PipelineTracer) -> tuple[int, int]:
     from aftertone.config import load_config
     from aftertone.prepare import post_say_payload, prepare_payload
@@ -221,6 +276,73 @@ def main() -> int:
     )
 
     tr.step("install_root_ok", install=str(root))
+
+    cfg = load_config(root)
+    local_port = _daemon_port(root)
+    remote = resolve_remote_endpoint(cfg, local_port=local_port)
+
+    if remote.mode == "ssh_no_tunnel":
+        wall_ms = int((time.perf_counter() - t0) * 1000)
+        tr.step(
+            "ssh_no_tunnel_skip",
+            reason=remote.reason,
+            port=remote.port,
+            target=remote.base_url,
+            probe_ms=remote.probe_ms,
+        )
+        tr.finish_hook(http=0, hook_wall_ms=wall_ms)
+        _hook_log(
+            root,
+            f"ssh_no_tunnel_skip reason={remote.reason} "
+            f"target={remote.base_url or '-'} hook_wall_ms={wall_ms}",
+        )
+        print("{}")
+        return 0
+
+    if remote.mode == "remote" and remote.base_url:
+        tr.step(
+            "remote_tunnel_detected",
+            target=remote.base_url,
+            ssh_detected=remote.ssh_detected,
+            probe_ms=remote.probe_ms,
+            reason=remote.reason,
+        )
+        try:
+            http_status, post_ms, job_id = _remote_prepare_post(
+                root, hook, cfg, remote.base_url, tr
+            )
+        except Exception as exc:
+            wall_ms = int((time.perf_counter() - t0) * 1000)
+            tr.step("remote_post_failed", target=remote.base_url, error=str(exc)[:160])
+            tr.finish_hook(http=0, hook_wall_ms=wall_ms, error="remote_post")
+            _hook_log(
+                root,
+                f"hook_metrics post_ms=0 http=0 hook_wall_ms={wall_ms} "
+                f"target={remote.base_url} remote_error={exc}",
+            )
+            print("{}")
+            return 0
+        wall_ms = int((time.perf_counter() - t0) * 1000)
+        tr.step(
+            "hook_process_done",
+            hook_wall_ms=wall_ms,
+            http=http_status,
+            post_ms=post_ms,
+            via="remote_ssh",
+        )
+        tr.finish_hook(http=http_status, hook_wall_ms=wall_ms)
+        _hook_log(
+            root,
+            f"hook_metrics post_ms={post_ms} http={http_status} hook_wall_ms={wall_ms} "
+            f"trace={trace_id} job_id={job_id or '-'} via=remote_ssh",
+        )
+        if http_status in (200, 202):
+            _hook_log(
+                root,
+                f"post_say_done target={remote.base_url} via=remote_ssh",
+            )
+        print("{}")
+        return 0
 
     _ensure_daemon(root, tr)
 

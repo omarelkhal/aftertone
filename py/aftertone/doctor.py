@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aftertone.config import cfg_enabled, load_config, summary_mode
 from aftertone.paths import config_path, install_root, state_dir
+from aftertone.remote import resolve_remote_endpoint
 
 
 def _read_port(root: Path) -> int:
@@ -49,6 +50,7 @@ def run_doctor(root: Path | None = None) -> int:
         print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
         return 1
 
+    cfg: dict = {}
     cfg_path = config_path(r)
     if not cfg_path.is_file():
         issues.append(f"missing_config={cfg_path}")
@@ -74,11 +76,20 @@ def run_doctor(root: Path | None = None) -> int:
         issues.append(f"missing_hooks_json={hooks_json}")
 
     port = _read_port(r)
-    healthy, detail = _daemon_health(port)
-    if healthy:
-        ok.append(f"daemon=up port={port}")
+    remote = resolve_remote_endpoint(cfg, local_port=port)
+    if remote.mode == "remote" and remote.base_url:
+        ok.append(f"remote_tunnel=up target={remote.base_url}")
+    elif remote.mode == "ssh_no_tunnel":
+        fwd = remote.port or 18765
+        issues.append(
+            f"ssh_tunnel=down ({remote.reason}; add RemoteForward {fwd} 127.0.0.1:8765 in ~/.ssh/config)"
+        )
     else:
-        issues.append(f"daemon=down port={port} ({detail})")
+        healthy, detail = _daemon_health(port)
+        if healthy:
+            ok.append(f"daemon=up port={port}")
+        else:
+            issues.append(f"daemon=down port={port} ({detail})")
 
     hook_log = state_dir(r) / "speak_summary-hook.log"
     if hook_log.is_file():
