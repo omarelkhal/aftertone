@@ -17,6 +17,7 @@ from aftertone.config import cfg_enabled, load_config, summary_mode
 from aftertone.defaults import apply_install_defaults
 from aftertone.doctor import run_doctor
 from aftertone.paths import config_path, install_root, state_dir
+from aftertone.remote import REMOTE_HEADER, resolve_remote_endpoint
 from aftertone.sessions import (
     cmd_global_off,
     cmd_session_clear,
@@ -69,35 +70,40 @@ def cmd_status(args: argparse.Namespace) -> int:
     repo = _repo(args.repo_root)
     cfg = load_config(repo)
     port_file = state_dir(repo) / "tts-daemon.port"
-    port = 8765
+    port = int(cfg.get("port", 8765))
     if port_file.is_file():
         try:
             port = int(port_file.read_text(encoding="utf-8").strip())
         except ValueError:
             pass
+    remote = resolve_remote_endpoint(cfg, local_port=port)
     daemon = "down"
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as r:
-            if r.status == 200:
-                daemon = "up"
-    except (urllib.error.URLError, OSError):
-        pass
-    print(
-        json.dumps(
-            {
-                "tts_enabled": cfg_enabled(cfg),
-                "session_mode": session_mode(cfg),
-                "enabled_sessions": load_sessions(repo),
-                "summary_mode": summary_mode(cfg),
-                "lang": cfg.get("lang", "en"),
-                "voice_type": cfg.get("voice_type", ""),
-                "daemon": daemon,
-                "port": port,
-                "install_root": str(repo),
-            },
-            indent=2,
-        )
-    )
+    if remote.mode == "remote":
+        daemon = "remote"
+    else:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as r:
+                if r.status == 200:
+                    daemon = "up"
+        except (urllib.error.URLError, OSError):
+            pass
+    payload: dict[str, object] = {
+        "tts_enabled": cfg_enabled(cfg),
+        "session_mode": session_mode(cfg),
+        "enabled_sessions": load_sessions(repo),
+        "summary_mode": summary_mode(cfg),
+        "lang": cfg.get("lang", "en"),
+        "voice_type": cfg.get("voice_type", ""),
+        "daemon": daemon,
+        "port": port,
+        "install_root": str(repo),
+    }
+    if remote.ssh_detected or remote.mode != "local":
+        payload["ssh_session"] = remote.ssh_detected
+        payload["remote_mode"] = remote.mode
+        if remote.base_url:
+            payload["remote_target"] = remote.base_url
+    print(json.dumps(payload, indent=2))
     return 0
 
 
@@ -163,21 +169,33 @@ def _wait_spoken_job(
 
 
 def _post_say(
-    repo: Path, payload: dict[str, object], *, timeout_sec: float = 60.0
+    repo: Path,
+    payload: dict[str, object],
+    *,
+    timeout_sec: float = 60.0,
+    base_url: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, dict]:
-    cfg = load_config(repo)
-    port = int(cfg.get("port", 8765))
-    port_file = state_dir(repo) / "tts-daemon.port"
-    if port_file.is_file():
-        try:
-            port = int(port_file.read_text(encoding="utf-8").strip())
-        except ValueError:
-            pass
+    if base_url:
+        url = f"{base_url.rstrip('/')}/say"
+    else:
+        cfg = load_config(repo)
+        port = int(cfg.get("port", 8765))
+        port_file = state_dir(repo) / "tts-daemon.port"
+        if port_file.is_file():
+            try:
+                port = int(port_file.read_text(encoding="utf-8").strip())
+            except ValueError:
+                pass
+        url = f"http://127.0.0.1:{port}/say"
+    headers = {"Content-Type": "application/json"}
+    if extra_headers:
+        headers.update(extra_headers)
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/say",
+        url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
@@ -232,9 +250,36 @@ def cmd_speak(args: argparse.Namespace) -> int:
 
     wait_timeout = float(getattr(args, "wait_timeout", 120.0))
     http_timeout = max(60.0, wait_timeout + 15.0) if not no_wait else 60.0
+    local_port = int(cfg.get("port", 8765))
+    port_file = state_dir(repo) / "tts-daemon.port"
+    if port_file.is_file():
+        try:
+            local_port = int(port_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            pass
+    remote = resolve_remote_endpoint(cfg, local_port=local_port)
+    if remote.mode == "ssh_no_tunnel":
+        fwd = remote.port or 18765
+        print(
+            f"speak failed: SSH session detected with no reachable Aftertone tunnel "
+            f"(reason={remote.reason}). Add `RemoteForward {fwd} 127.0.0.1:8765` "
+            f"to your local ~/.ssh/config and ensure tts_daemon is running locally.",
+            file=sys.stderr,
+        )
+        return 1
+
     t0 = time.perf_counter()
     try:
-        status, body = _post_say(repo, payload, timeout_sec=http_timeout)
+        if remote.mode == "remote" and remote.base_url:
+            status, body = _post_say(
+                repo,
+                payload,
+                timeout_sec=http_timeout,
+                base_url=remote.base_url,
+                extra_headers={REMOTE_HEADER: "1"},
+            )
+        else:
+            status, body = _post_say(repo, payload, timeout_sec=http_timeout)
     except urllib.error.URLError as exc:
         print(f"speak failed: {exc}", file=sys.stderr)
         return 1

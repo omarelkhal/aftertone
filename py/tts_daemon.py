@@ -349,6 +349,41 @@ def _say_job_from_payload(body: dict[str, Any]) -> SayJob:
     )
 
 
+def _apply_remote_say_policy(
+    body: dict[str, Any],
+    repo_root: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Apply source-machine mute, quiet_hours, and local playback prefs to remote /say."""
+    from pathlib import Path
+
+    from aftertone.config import cfg_bool, cfg_enabled, load_config
+    from aftertone.text_utils import in_quiet_hours
+
+    cfg = load_config(Path(repo_root))
+    if not cfg_enabled(cfg):
+        return None, "disabled"
+    quiet = str(cfg.get("quiet_hours", ""))
+    ignore_quiet = os.environ.get("SPEAK_SUMMARY_IGNORE_QUIET", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    if not ignore_quiet and in_quiet_hours(now or datetime.now().astimezone(), quiet):
+        return None, "quiet_hours"
+
+    merged = dict(body)
+    if cfg_bool(cfg, "remote_use_local_playback", True):
+        if "total_step" in cfg:
+            merged["totalStep"] = int(cfg["total_step"])
+        if "speed" in cfg:
+            merged["speed"] = float(cfg["speed"])
+        if "mode" in cfg:
+            merged["mode"] = str(cfg["mode"]).lower()
+    return merged, None
+
+
 def make_handler(worker: TTSWorker, port: int, repo_root: str):
     class H(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
@@ -491,7 +526,33 @@ def make_handler(worker: TTSWorker, port: int, repo_root: str):
             if not text:
                 self._json(400, {"error": "missing_text"})
                 return
-            job = _say_job_from_payload({**body, "text": text})
+            is_remote = (
+                (self.headers.get("X-Aftertone-Remote") or "").strip().lower()
+                in ("1", "true", "yes")
+            )
+            effective_body: dict[str, Any] = {**body, "text": text}
+            if is_remote:
+                filtered, skip_reason = _apply_remote_say_policy(
+                    effective_body, repo_root
+                )
+                if filtered is None:
+                    _hook_log(
+                        repo_root,
+                        f"remote_say_skip reason={skip_reason or 'unknown'}",
+                    )
+                    self._json(
+                        200,
+                        {"skipped": True, "reason": skip_reason or "unknown"},
+                    )
+                    return
+                effective_body = filtered
+            job = _say_job_from_payload(effective_body)
+            trace_id = (self.headers.get("X-Aftertone-Trace") or "").strip() or None
+            hook_t0_raw = (self.headers.get("X-Aftertone-Hook-T0-Ms") or "").strip()
+            if trace_id:
+                job.trace_id = trace_id
+            if hook_t0_raw.isdigit():
+                job.hook_t0_ms = int(hook_t0_raw)
             worker.enqueue(job)
             if job.wait:
                 if not job.done.wait(timeout=120.0):

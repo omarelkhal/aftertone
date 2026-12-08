@@ -89,9 +89,71 @@ ensure_daemon() {
   sleep 0.5
 }
 
+read_ssh_forward_port() {
+  local raw="${AFTERTONE_REMOTE_PORT:-}"
+  if [[ -z "${raw}" ]]; then
+    local toml="${REPO}/.cursor/hooks/speak_summary.toml"
+    if [[ -f "${toml}" ]]; then
+      raw="$(grep -E '^[[:space:]]*ssh_forward_port[[:space:]]*=' "${toml}" | head -1 | sed -E 's/[[:space:]]*#.*$//; s/.*=[[:space:]]*//' | tr -d ' \"'\''\r')"
+    fi
+  fi
+  if [[ -z "${raw}" ]]; then
+    echo "18765"
+    return
+  fi
+  local lower
+  lower="$(printf '%s' "${raw}" | tr '[:upper:]' '[:lower:]')"
+  case "${lower}" in
+    0|off|false|no|none) echo "" ;;
+    *)
+      if [[ "${raw}" =~ ^[0-9]+$ ]] && [[ "${raw}" -ge 1 ]] && [[ "${raw}" -le 65535 ]]; then
+        echo "${raw}"
+      else
+        echo "18765"
+      fi
+      ;;
+  esac
+}
+
+ssh_allow_local_fallback() {
+  local toml="${REPO}/.cursor/hooks/speak_summary.toml"
+  if [[ -f "${toml}" ]]; then
+    local raw
+    raw="$(grep -E '^[[:space:]]*ssh_allow_local_fallback[[:space:]]*=' "${toml}" | head -1 | sed -E 's/[[:space:]]*#.*$//; s/.*=[[:space:]]*//' | tr -d ' \"'\''\r' | tr '[:upper:]' '[:lower:]')"
+    case "${raw}" in
+      1|true|yes|on) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+is_ssh_session() {
+  [[ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]]
+}
+
+should_skip_local_daemon() {
+  local local_port="$1"
+  if [[ -n "${AFTERTONE_REMOTE_URL:-}" ]]; then
+    return 0
+  fi
+  local fwd_port
+  fwd_port="$(read_ssh_forward_port)"
+  if [[ -n "${fwd_port}" ]] && { [[ "${fwd_port}" != "${local_port}" ]] || is_ssh_session; }; then
+    if curl -fsS -m 0.35 "http://127.0.0.1:${fwd_port}/healthz" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  if is_ssh_session && ! ssh_allow_local_fallback; then
+    return 0
+  fi
+  return 1
+}
+
 PORT="$(read_port)"
-ensure_daemon "${PORT}"
-PORT="$(read_port)"
+if ! should_skip_local_daemon "${PORT}"; then
+  ensure_daemon "${PORT}"
+  PORT="$(read_port)"
+fi
 
 PAYLOAD=""
 : >"${PREP_ERR}"
